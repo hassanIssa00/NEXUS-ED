@@ -21,7 +21,7 @@ export default function StudentLayout({ children }: { children: ReactNode }) {
                 <Sidebar role="student" />
                 <div className="flex-1 flex flex-col min-w-0 relative">
                     <DashboardHeader title={isEnglish ? 'Student dashboard' : 'لوحة التحكم - الطالب'} />
-                    <main className="flex-1 p-6 overflow-x-hidden relative">
+                    <main className="portal-content flex-1 min-w-0 p-6 overflow-x-hidden relative">
                         <PageTransition>
                             {children}
                         </PageTransition>

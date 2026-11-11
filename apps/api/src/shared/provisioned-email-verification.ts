@@ -11,5 +11,3 @@ export function requiresProvisionedEmailVerification(email: string | null | unde
   return typeof email === 'string'
     && getProvisionedEmailVerificationAllowlist().has(email.trim().toLowerCase());
 }
-
-\n

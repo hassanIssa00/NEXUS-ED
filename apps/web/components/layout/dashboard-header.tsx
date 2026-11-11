@@ -86,17 +86,17 @@ export function DashboardHeader({ title, onMenuClick }: DashboardHeaderProps) {
     const pageTitle = title || getPageTitle(pathname, locale)
 
     return (
-        <header className="sticky top-0 z-40 bg-card/80 backdrop-blur-md border-b border-border px-4 lg:px-6 h-14 lg:h-16 flex items-center justify-between transition-all duration-200 no-print">
-            <div className="flex items-center gap-3">
+        <header className="dashboard-header sticky top-0 z-40 bg-card/80 backdrop-blur-md border-b border-border px-3 sm:px-4 lg:px-6 h-14 lg:h-16 flex items-center justify-between transition-all duration-200 no-print">
+            <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
                 {/* Mobile spacer for hamburger button */}
                 <div className="w-10 lg:hidden" />
 
-                <h1 className="text-lg lg:text-xl font-bold text-foreground" dir={isEnglish ? 'ltr' : 'rtl'}>
+                <h1 className="min-w-0 truncate text-base sm:text-lg lg:text-xl font-bold text-foreground" dir={isEnglish ? 'ltr' : 'rtl'}>
                     {pageTitle}
                 </h1>
             </div>
 
-            <div className="flex items-center gap-4">
+            <div className="flex shrink-0 items-center gap-1 sm:gap-2 lg:gap-4">
                 <Button
                     type="button"
                     variant="ghost"

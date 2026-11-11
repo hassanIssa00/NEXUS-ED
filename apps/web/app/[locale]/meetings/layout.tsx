@@ -24,7 +24,7 @@ export default function MeetingsLayout({ children }: { children: ReactNode }) {
       <Sidebar role={profile.role} />
       <div className="flex min-w-0 flex-1 flex-col">
         <DashboardHeader title={isEnglish ? 'Nexus meeting rooms' : 'قاعات اجتماعات نكسس'} />
-        <main className="flex-1 overflow-x-hidden p-4 sm:p-6">
+        <main className="portal-content flex-1 min-w-0 overflow-x-hidden p-4 sm:p-6">
           <PageTransition>{children}</PageTransition>
         </main>
       </div>

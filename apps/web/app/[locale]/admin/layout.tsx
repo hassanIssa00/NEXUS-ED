@@ -13,7 +13,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
             <Sidebar role="admin" />
             <div className="flex-1 flex flex-col min-w-0">
                 <DashboardHeader title={english ? 'School administration' : 'لوحة التحكم - المسؤول'} />
-                <main className="flex-1 p-6 overflow-x-hidden">
+                <main className="portal-content flex-1 min-w-0 p-6 overflow-x-hidden">
                     <PageTransition>
                         {children}
                     </PageTransition>

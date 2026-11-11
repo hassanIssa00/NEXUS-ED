@@ -77,6 +77,16 @@ export function Sidebar({ role }: SidebarProps) {
     const navigationSections = getNavigationSections(role, navigation, isEnglish)
     const colors = ROLE_COLORS[role] ?? ROLE_COLORS.student
 
+    // Keep the navigation compact on tablet and small desktop widths while
+    // preserving the existing expanded desktop sidebar at 1280px and above.
+    useEffect(() => {
+        const compactSidebar = window.matchMedia('(min-width: 768px) and (max-width: 1279px)')
+        const syncSidebarWidth = () => setCollapsed(compactSidebar.matches)
+        syncSidebarWidth()
+        compactSidebar.addEventListener('change', syncSidebarWidth)
+        return () => compactSidebar.removeEventListener('change', syncSidebarWidth)
+    }, [])
+
     // Close mobile sidebar on route change
     useEffect(() => {
         setMobileOpen(false)
@@ -240,7 +250,11 @@ export function Sidebar({ role }: SidebarProps) {
             {/* Mobile Hamburger Button */}
             <button
                 onClick={() => setMobileOpen(true)}
-                className="lg:hidden fixed top-4 right-4 z-50 w-10 h-10 rounded-xl bg-card border border-border shadow-md flex items-center justify-center"
+                type="button"
+                aria-label={isEnglish ? 'Open navigation menu' : 'فتح قائمة التنقل'}
+                aria-expanded={mobileOpen}
+                aria-controls="portal-mobile-navigation"
+                className="lg:hidden fixed top-3 right-3 z-50 h-11 w-11 rounded-xl bg-card border border-border shadow-md flex items-center justify-center"
             >
                 <Menu className="w-5 h-5 text-foreground" />
             </button>
@@ -264,8 +278,12 @@ export function Sidebar({ role }: SidebarProps) {
                             animate={{ x: 0 }}
                             exit={{ x: '100%' }}
                             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-                            className="lg:hidden fixed top-0 right-0 h-full bg-card border-l border-border shadow-2xl z-50 overflow-y-auto"
-                            dir="rtl"
+                            id="portal-mobile-navigation"
+                            role="dialog"
+                            aria-modal="true"
+                            aria-label={isEnglish ? 'Navigation menu' : 'قائمة التنقل'}
+                            className="lg:hidden fixed top-0 right-0 h-full w-[min(18rem,calc(100vw-2rem))] bg-card border-l border-border shadow-2xl z-50 overflow-y-auto"
+                            dir={isEnglish ? 'ltr' : 'rtl'}
                         >
                             <SidebarContent mobile />
                         </motion.div>

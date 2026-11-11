@@ -37,7 +37,7 @@ export default function TeacherLayout({ children }: { children: ReactNode }) {
                 <Sidebar role="teacher" />
                 <div className="flex-1 flex flex-col min-w-0">
                     <DashboardHeader title={isEnglish ? 'Teacher dashboard' : 'لوحة التحكم - المعلم'} />
-                    <main className="flex-1 p-6 overflow-x-hidden">
+                    <main className="portal-content flex-1 min-w-0 p-6 overflow-x-hidden">
                         <PageTransition>
                             {children}
                         </PageTransition>
