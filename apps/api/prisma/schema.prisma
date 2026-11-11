@@ -86,6 +86,7 @@ model User {
   refreshTokens                     RefreshToken[]
   authIdentities                    AuthIdentity[]
   passwordResetCodes                PasswordResetCode[]
+  provisionedEmailVerificationTokens ProvisionedEmailVerificationToken[]
   auditLogs                         AuditLog[]
   gameScores                        GameScore[]
   gameSessions                      GameSession[]
@@ -186,6 +187,19 @@ model PasswordResetCode {
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
+  @@index([expiresAt])
+}
+
+model ProvisionedEmailVerificationToken {
+  id         String    @id @default(uuid())
+  userId     String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, consumedAt])
   @@index([expiresAt])
 }
 

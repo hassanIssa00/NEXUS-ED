@@ -28,6 +28,7 @@ import { SAUDI_PRIMARY_SUBJECTS } from '../saudi-primary-subjects';
 import { getJwtRefreshSecret } from '../../../config/jwt';
 import { UploadService } from '../../../upload/upload.service';
 import { isValidAvatarImage } from '../../../upload/avatar-validation';
+import { requiresProvisionedEmailVerification } from '../../../shared/provisioned-email-verification';
 
 const normalizeClassCode = (value: string): string =>
     value.trim().toUpperCase().replace(/\s+/g, '');
@@ -364,9 +365,20 @@ export class AuthService {
 
     async loginWithFirebase(idToken: string, allowUnverified = false) {
         const identity = await this.firebaseIdentityService.verifyAndReadProfile(idToken, { allowUnverified });
-        const requiresConfirmation = identity.role === Role.STUDENT || identity.role === Role.TEACHER;
+        const requiresProvisionedConfirmation = requiresProvisionedEmailVerification(identity.email);
+        const requiresConfirmation = requiresVerifiedEmail(identity.role)
+            || requiresProvisionedConfirmation;
         if (!identity.emailVerified && (requiresConfirmation || !allowUnverified || !isPublicAccountRole(String(identity.role)))) {
             throw new UnauthorizedException('A verified Firebase account is required');
+        }
+        if (requiresProvisionedConfirmation) {
+            const provisionedAccount = await this.prisma.user.findUnique({
+                where: { email: identity.email.trim().toLowerCase() },
+                select: { emailVerified: true },
+            });
+            if (!provisionedAccount?.emailVerified) {
+                throw new UnauthorizedException('أكد البريد الإلكتروني من رابط نكسس المرسل عند إنشاء الحساب أولًا.');
+            }
         }
         if (identity.emailVerified) {
             await this.prisma.registrationArchive.updateMany({
@@ -499,7 +511,7 @@ export class AuthService {
             });
         }
 
-        if (user.emailVerified !== identity.emailVerified) {
+        if (!requiresProvisionedEmailVerification(user.email) && user.emailVerified !== identity.emailVerified) {
             user = await this.prisma.user.update({
                 where: { id: user.id },
                 data: { emailVerified: identity.emailVerified },
@@ -701,7 +713,7 @@ export class AuthService {
             throw new UnauthorizedException('Invalid credentials');
         }
 
-        if (requiresVerifiedEmail(user.role) && !user.emailVerified) {
+        if ((requiresVerifiedEmail(user.role) || requiresProvisionedEmailVerification(user.email)) && !user.emailVerified) {
             throw new UnauthorizedException('Verify your email before signing in');
         }
 
@@ -807,6 +819,9 @@ export class AuthService {
         if (!user?.isActive || !user.mustChangePassword || !(await bcrypt.compare(currentPassword, user.password))) {
             throw new UnauthorizedException('بيانات الدخول غير صحيحة أو لا يوجد تغيير كلمة مرور معلق.');
         }
+        if (requiresProvisionedEmailVerification(user.email) && !user.emailVerified) {
+            throw new UnauthorizedException('أكد بريدك الإلكتروني من الرابط المرسل قبل تغيير كلمة المرور.');
+        }
         if (await bcrypt.compare(newPassword, user.password)) {
             throw new BadRequestException('اختر كلمة مرور مختلفة عن كلمة المرور المؤقتة.');
         }
@@ -830,6 +845,54 @@ export class AuthService {
             entityId: user.id,
         });
         return { message: 'تم تغيير كلمة المرور. سجّل الدخول بكلمة المرور الجديدة.' };
+    }
+
+    async verifyProvisionedEmail(token: string) {
+        if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+            throw new BadRequestException('رابط تأكيد البريد غير صالح أو انتهت صلاحيته.');
+        }
+
+        const now = new Date();
+        const tokenHash = createHash('sha256').update(token).digest('hex');
+        const verification = await this.prisma.provisionedEmailVerificationToken.findFirst({
+            where: { tokenHash, consumedAt: null, expiresAt: { gt: now } },
+            select: {
+                id: true,
+                userId: true,
+                user: { select: { id: true, email: true, schoolId: true } },
+            },
+        });
+        if (!verification || !requiresProvisionedEmailVerification(verification.user.email)) {
+            throw new BadRequestException('رابط تأكيد البريد غير صالح أو انتهت صلاحيته.');
+        }
+
+        await this.prisma.$transaction(async (transaction) => {
+            const consumed = await transaction.provisionedEmailVerificationToken.updateMany({
+                where: { id: verification.id, consumedAt: null, expiresAt: { gt: now } },
+                data: { consumedAt: now },
+            });
+            if (consumed.count !== 1) {
+                throw new BadRequestException('رابط تأكيد البريد غير صالح أو انتهت صلاحيته.');
+            }
+            await transaction.user.update({
+                where: { id: verification.userId },
+                data: { emailVerified: true },
+            });
+            await transaction.provisionedEmailVerificationToken.updateMany({
+                where: { userId: verification.userId, id: { not: verification.id }, consumedAt: null },
+                data: { consumedAt: now },
+            });
+        });
+
+        await this.createAuditLog({
+            schoolId: verification.user.schoolId ?? undefined,
+            userId: verification.userId,
+            action: 'auth.provisioned_email_verified',
+            entityType: 'user',
+            entityId: verification.userId,
+        }).catch(() => this.logger.warn('Email verification succeeded but its audit entry could not be saved.'));
+
+        return { message: 'تم تأكيد البريد الإلكتروني. يمكنك الآن تسجيل الدخول وإكمال إعداد الحساب.' };
     }
 
     private getRefreshSecret(): string {
@@ -913,8 +976,9 @@ export class AuthService {
 
             const onboardingOnly = payload.onboardingOnly === true
                 && !user.emailVerified
+                && !requiresProvisionedEmailVerification(user.email)
                 && isPublicAccountRole(String(user.role));
-            if (requiresVerifiedEmail(user.role) && !user.emailVerified && !onboardingOnly) {
+            if ((requiresVerifiedEmail(user.role) || requiresProvisionedEmailVerification(user.email)) && !user.emailVerified && !onboardingOnly) {
                 stage = 'revoke unverified account session';
                 await this.prisma.refreshToken.update({ where: { tokenHash }, data: { revokedAt: new Date() } });
                 throw new UnauthorizedException('Verify your email before refreshing this session');
@@ -985,8 +1049,9 @@ export class AuthService {
 
         const unverifiedOnboardingAllowed = allowUnverifiedOnboarding
             && isPublicAccountRole(String(user?.role))
+            && !requiresProvisionedEmailVerification(user?.email)
             && user?.emailVerified === false;
-        if (!user?.isActive || user.mustChangePassword || (requiresVerifiedEmail(user.role) && !user.emailVerified && !unverifiedOnboardingAllowed)) {
+        if (!user?.isActive || user.mustChangePassword || ((requiresVerifiedEmail(user.role) || requiresProvisionedEmailVerification(user.email)) && !user.emailVerified && !unverifiedOnboardingAllowed)) {
             return null;
         }
 

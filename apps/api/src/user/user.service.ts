@@ -1,10 +1,12 @@
-﻿import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+﻿import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
 import { CreateUserDto, UpdateUserDto, UserFilterDto } from './dto/user.dto';
 import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes } from 'crypto';
 import { UploadService } from '../upload/upload.service';
+import { EmailService } from '../notifications/email.service';
+import { requiresProvisionedEmailVerification } from '../shared/provisioned-email-verification';
 
 const PARENT_SURVEY_OPTIONS: Record<string, readonly string[]> = {
   q1: ['ط£ظ‚ظ„ ظ…ظ† 6 ط³ظ†ظˆط§طھ', '6 ط¥ظ„ظ‰ 10 ط³ظ†ظˆط§طھ', '11 ط¥ظ„ظ‰ 15 ط³ظ†ط©', 'ط£ظƒط«ط± ظ…ظ† 15 ط³ظ†ط©'],
@@ -26,7 +28,11 @@ const PARENT_SURVEY_OPTIONS: Record<string, readonly string[]> = {
 
 @Injectable()
 export class UserService {
-  constructor(private prisma: PrismaService, @Optional() private uploads?: UploadService) { }
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private uploads?: UploadService,
+    @Optional() private emailService?: EmailService,
+  ) { }
 
   private async signAvatarReferences<T extends { avatar?: string | null }>(users: T[]): Promise<T[]> {
     const references = [...new Set(users
@@ -392,18 +398,26 @@ export class UserService {
   async create(data: CreateUserDto, schoolId?: string) {
     const scopedSchoolId = this.requireSchool(schoolId);
     const hashedPassword = await bcrypt.hash(data.password, 10);
+    const normalizedEmail = data.email.trim().toLowerCase();
+    const needsEmailVerification = requiresProvisionedEmailVerification(normalizedEmail);
 
-    // Accounts provisioned by an admin are pre-verified (no Firebase flow needed)
-    // and must change their temporary password on first sign-in.
+    if (needsEmailVerification && !this.emailService?.isConfigured()) {
+      throw new ServiceUnavailableException('Email verification is unavailable because email delivery is not configured.');
+    }
+
+    // Admin-provisioned accounts are pre-verified except for the explicitly
+    // selected addresses; all provisioned student, teacher, and parent accounts
+    // still change their temporary password on first sign-in.
     const isProvisionedRole = data.role === Role.STUDENT || data.role === Role.TEACHER || data.role === Role.PARENT;
 
-    return this.prisma.user.create({
+    const created = await this.prisma.user.create({
       data: {
         ...data,
+        ...(needsEmailVerification ? { email: normalizedEmail } : {}),
         schoolId: scopedSchoolId,
         name: data.name || (data.firstName && data.lastName ? `${data.firstName} ${data.lastName}` : data.email.split('@')[0]),
         password: hashedPassword,
-        emailVerified: true,
+        emailVerified: !needsEmailVerification,
         mustChangePassword: isProvisionedRole,
       },
       select: {
@@ -417,6 +431,59 @@ export class UserService {
         createdAt: true,
       },
     });
+
+    if (!needsEmailVerification) return created;
+
+    const token = randomBytes(32).toString('base64url');
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+    try {
+      await this.prisma.provisionedEmailVerificationToken.create({
+        data: { userId: created.id, tokenHash, expiresAt },
+      });
+
+      const verificationUrl = this.getProvisionedEmailVerificationUrl(token);
+      const sent = await this.emailService!.sendEmail({
+        to: normalizedEmail,
+        fromName: 'Nexus EDU',
+        subject: 'تأكيد البريد الإلكتروني لحسابك في نكسس',
+        text: `مرحبًا ${created.name || ''}،\n\nأكد بريدك الإلكتروني لتفعيل الدخول إلى منصة نكسس:\n${verificationUrl}\n\nالرابط صالح لمدة 24 ساعة ويُستخدم مرة واحدة. إذا لم تطلب إنشاء هذا الحساب، فتجاهل الرسالة.`,
+        html: `<div dir="rtl" style="font-family:Arial,sans-serif;line-height:1.9;color:#172033;max-width:560px;margin:auto"><h2 style="color:#234c64">تأكيد البريد الإلكتروني</h2><p>مرحبًا ${this.escapeHtml(created.name || '')}،</p><p>اضغط الزر لتأكيد بريدك وتفعيل الدخول إلى منصة نكسس:</p><p style="margin:28px 0"><a href="${this.escapeHtml(verificationUrl)}" style="background:#234c64;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">تأكيد البريد الإلكتروني</a></p><p>الرابط صالح لمدة 24 ساعة ويُستخدم مرة واحدة.</p><p style="color:#64748b">إذا لم تطلب إنشاء هذا الحساب، فتجاهل الرسالة.</p></div>`,
+      });
+
+      if (!sent) throw new ServiceUnavailableException('Email delivery is temporarily unavailable.');
+      return created;
+    } catch (error) {
+      // Do not leave an unverified account behind when its required confirmation
+      // email could not be issued. User deletion cascades to the token row.
+      await this.prisma.user.delete({ where: { id: created.id } }).catch(() => undefined);
+      if (error instanceof ServiceUnavailableException) throw error;
+      throw new ServiceUnavailableException('Email verification could not be sent. The account was not created.');
+    }
+  }
+
+  private getProvisionedEmailVerificationUrl(token: string): string {
+    const configuredOrigin = process.env.FRONTEND_URL?.trim()
+      || process.env.NEXT_PUBLIC_WEB_URL?.trim()
+      || 'https://nexus.masarplatform.org';
+    let url: URL;
+    try {
+      url = new URL('/ar/verify-provisioned-email', configuredOrigin);
+    } catch {
+      throw new ServiceUnavailableException('The email verification link is not configured.');
+    }
+    if (url.protocol !== 'https:' && process.env.NODE_ENV === 'production') {
+      throw new ServiceUnavailableException('The email verification link must use HTTPS.');
+    }
+    url.searchParams.set('token', token);
+    return url.toString();
+  }
+
+  private escapeHtml(value: string): string {
+    return value.replace(/[&<>"']/g, (character) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[character]!);
   }
 
   async update(id: string, data: UpdateUserDto, schoolId?: string, actorId?: string) {

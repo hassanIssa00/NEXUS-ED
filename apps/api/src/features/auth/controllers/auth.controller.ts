@@ -34,6 +34,7 @@ import { RequestPasswordResetDto } from '../dto/request-password-reset.dto';
 import { ConfirmPasswordResetDto } from '../dto/confirm-password-reset.dto';
 import { FirebaseLoginDto } from '../dto/firebase-login.dto';
 import { SaveTeacherProfileDto } from '../dto/teacher-profile.dto';
+import { VerifyProvisionedEmailDto } from '../dto/verify-provisioned-email.dto';
 import { RegistrationAttemptDto, VerifyTeacherRegistrationCodeDto } from '../dto/registration-attempt.dto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
@@ -51,6 +52,12 @@ export class AuthController {
     @Throttle({ short: { limit: 5, ttl: 60000 } })
     async register(@Body() registerDto: RegisterDto) {
         return this.authService.register(registerDto);
+    }
+
+    @Post('verify-provisioned-email')
+    @Throttle({ short: { limit: 10, ttl: 15 * 60 * 1000 } })
+    verifyProvisionedEmail(@Body() dto: VerifyProvisionedEmailDto) {
+        return this.authService.verifyProvisionedEmail(dto.token);
     }
 
     @Post('registration-attempt')
