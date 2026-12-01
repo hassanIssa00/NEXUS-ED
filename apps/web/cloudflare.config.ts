@@ -12,7 +12,6 @@ export default defineConfig({
     },
     env: {
       ASSETS: bindings.assets(),
-      NEXUS_RESOURCES: bindings.r2({ name: "nexus-edu-resources" }),
     },
   }),
 });
