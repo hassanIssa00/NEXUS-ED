@@ -42,6 +42,8 @@
     "**/*.spec.ts",
     "**/*.spec.tsx",
     "**/*.test.ts",
-    "**/*.test.tsx"
+    "**/*.test.tsx",
+    "**/.cloudflare/**",
+    "cloudflare-worker.ts"
   ]
 }

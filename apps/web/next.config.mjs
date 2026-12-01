@@ -25,6 +25,9 @@ const nextConfig = {
       }
     : {}),
   poweredByHeader: false,
+  experimental: {
+    agentUpgrade: 'security',
+  },
   turbopack: {
     root: path.resolve(projectRoot, '../..'),
   },

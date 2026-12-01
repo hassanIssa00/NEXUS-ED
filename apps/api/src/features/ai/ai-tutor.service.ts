@@ -106,12 +106,15 @@ export class AiTutorService {
         { role: 'user', content: userContent },
       ];
 
-      const isReasoningModel = this.ai.name === 'OpenAI' && /^o[13]/i.test(this.ai.model);
+      const model = pageImage ? this.ai.visionModel : this.ai.model;
+      const isReasoningModel =
+        (this.ai.name === 'OpenAI' && /^o[13]/i.test(model)) ||
+        (this.ai.name === 'Groq' && /^qwen\/qwen3\.8-27b$/i.test(model));
       const completionParams: any = {
         messages,
-        model: pageImage ? this.ai.visionModel : this.ai.model,
+        model,
         temperature: 0.7,
-        max_tokens: 3000,
+        max_completion_tokens: 800,
       };
       if (isReasoningModel) {
         completionParams.reasoning_effort = 'none';
